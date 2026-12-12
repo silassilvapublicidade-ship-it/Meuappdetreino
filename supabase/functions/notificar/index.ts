@@ -6,6 +6,8 @@
 //   {tipo:'resumo'}       -> domingo à noite: resumo da semana de cada pessoa
 //   {tipo:'aviso', id}    -> aviso publicado pelo admin vira notificação para todos
 //   {tipo:'teste'}        -> chamado pelo app (com login): aviso de teste para a própria pessoa
+//   {tipo:'descanso', fim, texto} -> chamado pelo app (com login): avisa quando o descanso entre as séries acabar
+//   {tipo:'descanso', cancelar:true} -> cancela o aviso do descanso
 //   {tipo:'setup'}        -> cria as chaves VAPID se ainda não existirem (não precisa da chave interna)
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -52,7 +54,7 @@ function primeiroNome(n?: string | null) {
   return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
 }
 
-type Msg = { title: string; body: string; url?: string; tag?: string };
+type Msg = { title: string; body: string; url?: string; tag?: string; ttl?: number };
 
 async function enviar(usuarios: string[], msg: Msg) {
   if (!usuarios.length) return 0;
@@ -63,7 +65,7 @@ async function enviar(usuarios: string[], msg: Msg) {
       await webpush.sendNotification(
         { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
         JSON.stringify({ title: msg.title, body: msg.body, url: msg.url || "/", tag: msg.tag || "mt" }),
-        { TTL: 6 * 3600, urgency: "high" },
+        { TTL: msg.ttl ?? 6 * 3600, urgency: "high" },
       );
       ok++;
     } catch (e) {
@@ -75,7 +77,7 @@ async function enviar(usuarios: string[], msg: Msg) {
   return ok;
 }
 
-async function querem(usuarios: string[], chave: "grupo" | "reacoes" | "lembrete" | "resumo" | "avisos" | "sono" | "fotos" | "treino") {
+async function querem(usuarios: string[], chave: "grupo" | "reacoes" | "lembrete" | "resumo" | "avisos" | "sono" | "fotos" | "treino" | "descanso") {
   if (!usuarios.length) return [];
   const { data } = await sb.from("profiles").select("id,notif").in("id", usuarios);
   const fora = new Set((data || []).filter((p) => p.notif && p.notif[chave] === false).map((p) => p.id));
@@ -336,10 +338,34 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+// ---------- fim do descanso ----------
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
+const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const ESPERA_MAX = 115_000; // a função pode ficar viva ~150 s; descansos maiores continuam numa nova chamada
+async function esperarDescanso(uid: string, token: string, fim: number) {
+  const falta = fim - Date.now();
+  if (falta > ESPERA_MAX) {
+    await dormir(ESPERA_MAX - 10_000);
+    const { data } = await sb.from("descanso_aviso").select("token").eq("user_id", uid).maybeSingle();
+    if (!data || data.token !== token) return;
+    const s = await segredos();
+    await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/notificar", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-chave": s.chave_interna || "" },
+      body: JSON.stringify({ tipo: "descanso-seguir", user: uid, token }),
+    });
+    return;
+  }
+  if (falta > 0) await dormir(falta);
+  const { data } = await sb.from("descanso_aviso").delete().eq("user_id", uid).eq("token", token).select("texto");
+  if (!data || !data.length) return; // cancelado ou trocado por outro descanso
+  await enviar([uid], { title: "⏱️ Descanso acabou", body: data[0].texto || "Bora para a próxima série!", url: "/", tag: "descanso", ttl: 60 });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return new Response("método", { status: 405 });
-  let corpo: { tipo?: string; id?: string; previa?: boolean } = {};
+  let corpo: { tipo?: string; id?: string; previa?: boolean; [k: string]: unknown } = {};
   try { corpo = await req.json(); } catch { /* vazio */ }
   try {
     if (corpo.tipo === "setup") {
@@ -355,7 +381,31 @@ Deno.serve(async (req) => {
       const n = await enviar([u.user.id], { title: "Notificações ativadas ✅", body: "É assim que os avisos do Meus Treinos vão chegar.", url: "/", tag: "teste" });
       return Response.json({ ok: true, enviados: n }, { headers: CORS });
     }
+    if (corpo.tipo === "descanso") {
+      const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+      const { data: u } = await sb.auth.getUser(jwt);
+      if (!u?.user) return new Response("não autorizado", { status: 401, headers: CORS });
+      const uid = u.user.id, c = corpo as { fim?: number; texto?: string; cancelar?: boolean };
+      if (c.cancelar) {
+        await sb.from("descanso_aviso").delete().eq("user_id", uid);
+        return Response.json({ ok: true }, { headers: CORS });
+      }
+      const fim = Number(c.fim);
+      if (!Number.isFinite(fim) || fim < Date.now() - 5_000 || fim > Date.now() + 15 * 60_000) return new Response("fim", { status: 400, headers: CORS });
+      if (!(await querem([uid], "descanso")).length) return Response.json({ ok: true, desligado: true }, { headers: CORS });
+      const token = crypto.randomUUID();
+      const { error } = await sb.from("descanso_aviso").upsert({ user_id: uid, fim: new Date(fim).toISOString(), texto: String(c.texto || "").slice(0, 120) || null, token });
+      if (error) throw error;
+      EdgeRuntime.waitUntil(esperarDescanso(uid, token, fim).catch((e) => console.error("descanso", String(e).slice(0, 200))));
+      return Response.json({ ok: true }, { headers: CORS });
+    }
     if (!iguais(req.headers.get("x-chave") || "", s.chave_interna || "")) return new Response("não autorizado", { status: 401 });
+    if (corpo.tipo === "descanso-seguir") {
+      const c = corpo as { user?: string; token?: string };
+      const { data } = await sb.from("descanso_aviso").select("fim,token").eq("user_id", c.user || "").maybeSingle();
+      if (data && data.token === c.token) EdgeRuntime.waitUntil(esperarDescanso(c.user!, c.token!, new Date(data.fim).getTime()).catch((e) => console.error("descanso", String(e).slice(0, 200))));
+      return Response.json({ ok: true });
+    }
     let n = 0;
     if (corpo.tipo === "treino" && corpo.id) n = await treinoTerminado(corpo.id);
     else if (corpo.tipo === "reacao" && corpo.id) n = await reacao(corpo.id);

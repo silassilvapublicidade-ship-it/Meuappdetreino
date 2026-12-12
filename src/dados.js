@@ -242,6 +242,10 @@ export async function salvarAparelho(uid, sub){
   ok(await sb.from('push_subs').upsert({ endpoint: sub.endpoint, user_id: uid, p256dh: sub.keys.p256dh, auth: sub.keys.auth, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' }));
 }
 export async function apagarAparelho(endpoint){ if(endpoint) ok(await sb.from('push_subs').delete().eq('endpoint', endpoint)); }
+// Aviso de fim do descanso por notificação (vibra mesmo com o celular no silencioso)
+export async function avisoDescanso(fim, texto){ const { error } = await sb.functions.invoke('notificar', { body: { tipo: 'descanso', fim, texto } }); if(error) throw error; }
+export async function cancelarAvisoDescanso(){ const { error } = await sb.functions.invoke('notificar', { body: { tipo: 'descanso', cancelar: true } }); if(error) throw error; }
+export async function salvarNotifPrefs(uid, notif){ ok(await sb.from('profiles').update({ notif }).eq('id', uid)); }
 export async function testeNotif(){ const { error } = await sb.functions.invoke('notificar', { body: { tipo: 'teste' } }); if(error) throw error; }
 export async function salvarPrefsNotif(uid, notif, hora){
   ok(await sb.from('profiles').update({ notif, lembrete_hora: hora || null, lembrete_ultimo: null }).eq('id', uid));

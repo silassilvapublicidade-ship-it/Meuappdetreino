@@ -90,7 +90,7 @@ const VERSAO = typeof __VERSAO__ !== 'undefined' ? __VERSAO__ : 'dev';
 const S = {
   view:'carregando', auth:'entrar', authMsg:'', authErr:'',
   sessions:[], body:[], measures:[], photos:[], draft:null, pending:[],
-  sync:'ok', rest:null, exSel:null, mSel:null, sound:LS.get('mt.sound', true), confirmDel:null,
+  sync:'ok', rest:null, exSel:null, mSel:null, sound:LS.get('mt.sound', true), somSilencioso:LS.get('mt.som.silencioso', false), confirmDel:null,
   evoTab:'resumo', mreview:null, pnew:null, pslot:null, cmp:{pose:'frente', a:null, b:null}, busy:false,
   edit:null, editBack:'treinos', loadErr:'',
   grupo:null, grupoM:null, grupoErr:false, offline:false,
@@ -797,7 +797,16 @@ function confete(forca){
     if(dt < 1900) requestAnimationFrame(quadro); else cv.remove();
   })(t0);
 }
-function vibrar(p){ try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} }
+function vibrar(p){
+  try{ if(navigator.vibrate){ navigator.vibrate(p); return; } }catch(e){}
+  // iPhone (iOS 18+): não tem vibrate(); tocar num interruptor nativo dá um toque leve
+  try{
+    const l = document.createElement('label'), i = document.createElement('input');
+    i.type = 'checkbox'; i.setAttribute('switch', ''); i.addEventListener('change', e=>e.stopPropagation());
+    l.setAttribute('aria-hidden', 'true'); l.style.cssText = 'position:fixed;left:-99px;top:0;opacity:0;pointer-events:none';
+    l.appendChild(i); document.body.appendChild(l); l.click(); l.remove();
+  }catch(e){}
+}
 function somFesta(){
   if(!S.sound || !AC) return;
   try{ const t0 = AC.currentTime+0.02;
@@ -1616,6 +1625,7 @@ async function notifSheet(){
     ${ck('nt-sono', NOTIF.sono!==false, 'Sono: hora de deitar e lembrete de registrar de manhã')}
     ${ck('nt-fotos', NOTIF.fotos!==false, 'Fotos do mês: lembrete no dia 1')}
     ${ck('nt-treino', NOTIF.treino!==false, 'Treino esquecido aberto (depois de 40 min parado)')}
+    ${ck('nt-descanso', NOTIF.descanso!==false, 'Fim do descanso entre as séries (vibra mesmo no silencioso)')}
     ${ck('nt-lem', !!LEM_HORA && NOTIF.lembrete!==false, 'Lembrete nos dias de treino')}
     <label class="lbl-in nt-hora"><span>Horário do lembrete</span><input class="inp" id="nt-hora" type="time" value="${esc(LEM_HORA || LS.get('mt.lembrete', {h:'18:00'}).h || '18:00')}"></label>
     <p class="note">O lembrete chega só nos dias que têm treino na ficha, e não chega se você já treinou. Vale para todos os seus aparelhos.</p>
@@ -1655,7 +1665,7 @@ async function salvarNotif(){
   const v = id => { const el = $('#'+id); return el ? el.checked : true; };
   const hora = ($('#nt-hora') && $('#nt-hora').value) || '';
   const lem = v('nt-lem');
-  const notif = { grupo: v('nt-grupo'), reacoes: v('nt-reacoes'), lembrete: lem, resumo: v('nt-resumo'), avisos: v('nt-avisos'), sono: v('nt-sono'), fotos: v('nt-fotos'), treino: v('nt-treino') };
+  const notif = { grupo: v('nt-grupo'), reacoes: v('nt-reacoes'), lembrete: lem, resumo: v('nt-resumo'), avisos: v('nt-avisos'), sono: v('nt-sono'), fotos: v('nt-fotos'), treino: v('nt-treino'), descanso: v('nt-descanso') };
   try{
     await D.salvarPrefsNotif(UID, notif, lem ? hora : null);
     NOTIF = notif; LEM_HORA = lem ? hora : '';
@@ -2392,7 +2402,7 @@ function vSessao(){
       <button class="iconbtn" data-a="go" data-v="hoje" aria-label="Voltar para o início (o treino continua)">${ICON.back}</button>
       <span class="sl neon" aria-hidden="true">${esc(d.letter)}</span>
       <div class="st"><b>${rotuloFicha(d.planId)?esc(rotuloFicha(d.planId))+' · ':''}${esc(d.w.name)}</b><small>${d.manual ? `📝 ${esc(fmtDate(d.manual.ini))}, ${horaDe(d.manual.ini)}–${horaDe(d.manual.fim)}` : '<span id="elapsed">0:00</span>'} · <span id="prog-txt"></span></small></div>
-      <button class="iconbtn${S.sound?'':' off'}" data-a="sound" aria-label="${S.sound?'Desligar':'Ligar'} som do descanso">${S.sound?ICON.sound:ICON.mute}</button>
+      <button class="iconbtn${S.sound?'':' off'}" data-a="sound" aria-label="Som e avisos do descanso">${S.sound?ICON.sound:ICON.mute}</button>
     </div><div class="prog"><i id="prog-bar"></i></div></div>
     ${d.manual ? `<div class="aviso n-info lanc" role="note"><span class="av-i" aria-hidden="true">📝</span><p><b>Lançando um treino já feito.</b> Coloque a carga de cada série (ela é marcada sozinha) ou use o botão abaixo. As repetições vêm da ficha.<br><button class="btn sm" data-a="lanc-tudo" style="margin-top:8px;width:auto;padding:0 14px">✓ Marcar todas as séries</button></p></div>` : `<div id="vivo-bar">${vivoBarra()}</div>
     ${avisoSonoTreino()}
@@ -3036,8 +3046,13 @@ function toast(msg, err){ const t=$('#toast'); t.textContent=msg; t.className='t
 
 /* ---------- Som e descanso ---------- */
 let AC=null, beeps=[], restInt=null;
+function sessaoAudio(){
+  // iPhone: 'playback' toca mesmo com a chave do silencioso, mas pausa a música de outros apps
+  try{ if(navigator.audioSession) navigator.audioSession.type = S.somSilencioso ? 'playback' : 'auto'; }catch(e){}
+}
 function unlockAudio(){
-  try{ if(!AC){ const C = window.AudioContext||window.webkitAudioContext; if(C) AC = new C(); } if(AC && AC.state==='suspended') AC.resume(); }catch(e){}
+  sessaoAudio();
+  try{ if(AC && AC.state==='closed') AC = null; if(!AC){ const C = window.AudioContext||window.webkitAudioContext; if(C) AC = new C(); } if(AC && AC.state==='suspended') AC.resume(); }catch(e){}
 }
 function cancelBeeps(){ beeps.forEach(o=>{ try{o.stop(0);}catch(e){} try{o.disconnect();}catch(e){} }); beeps=[]; }
 function scheduleBeeps(sec){
@@ -3045,29 +3060,65 @@ function scheduleBeeps(sec){
   try{
     const t0 = AC.currentTime + Math.max(0, sec);
     // contagem regressiva: 3 toques curtos antes do fim, depois o sinal de "pode ir"
-    [[-3,520,0.09],[-2,520,0.09],[-1,620,0.09]].forEach(([o,f,d])=>{
-      if(sec + o < 0.3) return;
+    // mais alto e mais longo que antes, para ouvir na academia
+    const tom = (o, f, d, vol)=>{
+      if(t0 + o < AC.currentTime + 0.02) return;
       const osc = AC.createOscillator(), g = AC.createGain();
-      osc.type='sine'; osc.frequency.value=f;
-      g.gain.setValueAtTime(0.0001, t0+o); g.gain.exponentialRampToValueAtTime(0.18, t0+o+0.015); g.gain.exponentialRampToValueAtTime(0.0001, t0+o+d);
-      osc.connect(g); g.connect(AC.destination); osc.start(t0+o); osc.stop(t0+o+d+0.02); beeps.push(osc);
-    });
-    [[0,880],[0.22,880],[0.44,1320]].forEach(([o,f])=>{
-      const osc = AC.createOscillator(), g = AC.createGain();
-      osc.type='sine'; osc.frequency.value=f;
-      g.gain.setValueAtTime(0.0001, t0+o); g.gain.exponentialRampToValueAtTime(0.3, t0+o+0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0+o+0.18);
-      osc.connect(g); g.connect(AC.destination); osc.start(t0+o); osc.stop(t0+o+0.2); beeps.push(osc);
-    });
+      osc.type = 'triangle'; osc.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0+o); g.gain.exponentialRampToValueAtTime(vol, t0+o+0.015); g.gain.exponentialRampToValueAtTime(0.0001, t0+o+d);
+      osc.connect(g); g.connect(AC.destination); osc.start(t0+o); osc.stop(t0+o+d+0.03); beeps.push(osc);
+    };
+    [[-3,660],[-2,660],[-1,780]].forEach(([o,f])=>{ if(sec + o >= 0.3) tom(o, f, 0.14, 0.45); });
+    [0, 0.9].forEach(r=>[[0,880],[0.2,880],[0.4,1320]].forEach(([o,f])=>tom(r+o, f, o===0.4 ? 0.32 : 0.16, 0.7)));
   }catch(e){}
 }
+function iconeSom(){ const b = document.querySelector('[data-a="sound"]'); if(b){ b.classList.toggle('off', !S.sound); b.innerHTML = S.sound ? ICON.sound : ICON.mute; } }
+async function somSheet(){
+  const push = await pushAqui();
+  const ck = (id, on, txt, nota)=>`<label class="nt-ck"><input type="checkbox" id="${id}"${on?' checked':''}><span>${txt}<small class="note" style="display:block;margin:2px 0 0">${nota}</small></span></label>`;
+  openSheet(`<h2>Som e avisos do descanso</h2>
+    ${ck('som-bip', S.sound, 'Bipes no fim do descanso', 'Contagem 3, 2, 1 e o sinal de "pode ir".')}
+    ${(ehIOS() || navigator.audioSession) ? ck('som-silencioso', S.somSilencioso, 'Tocar mesmo no modo silencioso', 'No iPhone, isso pausa a música que estiver tocando em outro app.') : ''}
+    ${push ? ck('som-notif', NOTIF.descanso!==false, 'Notificação quando o descanso acabar', 'Chega mesmo com o app em segundo plano e vibra no silencioso, sem parar a música.')
+      : `<div class="nt-st" style="margin-top:10px">🔔 <span><b>Ative as notificações</b> para receber um aviso quando o descanso acabar. Ele vibra mesmo no silencioso e não para a música.</span></div><button class="btn" data-a="notif" style="margin-top:8px">Ativar notificações</button>`}
+    <div class="btns two" style="margin-top:14px"><button class="btn" data-a="som-teste">🔊 Testar som</button><button class="btn ghost" data-a="close">Fechar</button></div>`);
+}
+function testarSom(){
+  vibrar([120,80,120]);
+  if(!S.sound){ toast('Os bipes estão desligados. Ligue a primeira opção.'); return; }
+  if(!AC){ toast('Este aparelho não deixou tocar som.', true); return; }
+  try{
+    const t0 = AC.currentTime + 0.08;
+    [[0,880,0.16],[0.2,880,0.16],[0.4,1320,0.32]].forEach(([o,f,d])=>{
+      const osc = AC.createOscillator(), g = AC.createGain(); osc.type = 'triangle'; osc.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0+o); g.gain.exponentialRampToValueAtTime(0.7, t0+o+0.015); g.gain.exponentialRampToValueAtTime(0.0001, t0+o+d);
+      osc.connect(g); g.connect(AC.destination); osc.start(t0+o); osc.stop(t0+o+d+0.03);
+    });
+  }catch(e){}
+  if(ehIOS() && !S.somSilencioso) toast('Não ouviu? Confira se a chave lateral do iPhone está no silencioso.');
+}
+// Notificação no fim do descanso: chega mesmo com o app em segundo plano e vibra no silencioso
+let pushAquiP = null;
+function pushAqui(){ if(!pushAquiP) pushAquiP = (async()=>{ try{ return suportaPush() && permissao()==='granted' && !!(await assinaturaAtual()); }catch(e){ return false; } })(); return pushAquiP; }
+async function agendarAvisoDescanso(r){
+  if(NOTIF.descanso===false || !r || r.over) return;
+  if(!(await pushAqui()) || S.rest!==r) return;
+  const txt = /^próximo: /.test(r.label) ? 'Próximo exercício: '+r.label.slice(9) : 'Próxima série: '+r.label;
+  r.push = true;
+  D.avisoDescanso(r.end, txt.charAt(0).toUpperCase()+txt.slice(1)).catch(()=>{});
+}
+function cancelarAvisoDescanso(r){ if(r && r.push && !r.over){ r.push = false; D.cancelarAvisoDescanso().catch(()=>{}); } }
 function startRest(sec, label){
   unlockAudio();
+  const antes = S.rest;
   S.rest = {end: Date.now()+sec*1000, total: sec, label, over:false};
+  if(antes && antes.push && !antes.over) antes.push = false; // o novo aviso substitui o anterior no servidor
   scheduleBeeps(sec);
+  agendarAvisoDescanso(S.rest);
   $('#rest').hidden=false; $('#rest').classList.remove('over');
   clearInterval(restInt); restInt = setInterval(tickRest, 250); tickRest();
 }
-function stopRest(){ clearInterval(restInt); restInt=null; S.rest=null; cancelBeeps(); $('#rest').hidden=true; }
+function stopRest(){ clearInterval(restInt); restInt=null; cancelarAvisoDescanso(S.rest); S.rest=null; cancelBeeps(); $('#rest').hidden=true; }
 function tickRest(){
   const r = S.rest; if(!r) return;
   const left = (r.end - Date.now())/1000;
@@ -3075,7 +3126,7 @@ function tickRest(){
   if(left<=0){
     if(!r.over){
       r.over = true; r.overAt = Date.now(); el.classList.add('over');
-      try{ navigator.vibrate && navigator.vibrate([220,100,220]); }catch(e){}
+      vibrar([220,100,220]);
       setTimeout(()=>{ if(S.rest===r && r.over && Date.now()-r.overAt>=7900) stopRest(); }, 8000);
     }
     $('#rest-lbl').textContent = 'Descanso concluído · próxima série';
@@ -3940,10 +3991,10 @@ document.addEventListener('click', async e=>{
     case 'adm-erros-limpar': if(S.confirmDel!=='erros'){ S.confirmDel='erros'; t.textContent='Toque de novo para apagar todos'; break; }
       try{ await D.limparErros(); S.adm.erros = null; S.adm.resumo = null; await carregarAdmin(); toast('Registro de erros limpo.'); }catch(err){ toast('Não consegui agora.', true); } break;
     case 'v-save': salvarVideosSheet(t); break;
-    case 'rest-add': if(S.rest){ unlockAudio(); S.rest.end = Math.max(Date.now()+1000, (S.rest.over?Date.now():S.rest.end) + (+t.dataset.s)*1000); if(S.rest.over){ S.rest.over=false; $('#rest').classList.remove('over'); } S.rest.total = Math.max(S.rest.total, (S.rest.end-Date.now())/1000); scheduleBeeps((S.rest.end-Date.now())/1000); tickRest(); } break;
+    case 'rest-add': if(S.rest){ unlockAudio(); S.rest.end = Math.max(Date.now()+1000, (S.rest.over?Date.now():S.rest.end) + (+t.dataset.s)*1000); if(S.rest.over){ S.rest.over=false; $('#rest').classList.remove('over'); } S.rest.total = Math.max(S.rest.total, (S.rest.end-Date.now())/1000); scheduleBeeps((S.rest.end-Date.now())/1000); agendarAvisoDescanso(S.rest); tickRest(); } break;
     case 'rest-skip': stopRest(); break;
-    case 'sound': S.sound=!S.sound; LS.set('mt.sound',S.sound); if(S.sound) unlockAudio(); else cancelBeeps(); if(S.sound && S.rest && !S.rest.over) scheduleBeeps((S.rest.end-Date.now())/1000);
-      t.classList.toggle('off', !S.sound); t.innerHTML = S.sound?ICON.sound:ICON.mute; t.setAttribute('aria-label', (S.sound?'Desligar':'Ligar')+' som do descanso'); break;
+    case 'sound': unlockAudio(); somSheet(); break;
+    case 'som-teste': unlockAudio(); testarSom(); break;
     case 'finish': finishPrompt(); break;
     case 'fin-esf': { const v = +t.dataset.v; S.draft.esforco = S.draft.esforco===v ? null : v; touchDraft(); const b = $('#fin-como'); if(b) b.innerHTML = blocoComoFoi(); break; }
     case 'fin-dor': { const k = t.dataset.v, a = S.draft.dor || []; S.draft.dor = a.includes(k) ? a.filter(x=>x!==k) : a.concat([k]); touchDraft(); const b = $('#fin-como'); if(b) b.innerHTML = blocoComoFoi(); break; }
@@ -4060,6 +4111,9 @@ document.addEventListener('change', e=>{
   if(el.tagName==='SELECT' && el.dataset.e && S.edit){ setPath(S.edit, el.dataset.e, el.value); return; }
   if(el.dataset.iniOn){ const k = el.dataset.iniOn; INICIO.ocultos = INICIO.ocultos.filter(x=>x!==k); if(!el.checked) INICIO.ocultos.push(k); salvarInicio(true); return; }
   if(id==='ini-auto'){ INICIO.auto = el.checked; salvarInicio(true); return; }
+  if(id==='som-bip'){ S.sound = el.checked; LS.set('mt.sound', S.sound); if(S.sound){ unlockAudio(); if(S.rest && !S.rest.over) scheduleBeeps((S.rest.end-Date.now())/1000); } else cancelBeeps(); iconeSom(); return; }
+  if(id==='som-silencioso'){ S.somSilencioso = el.checked; LS.set('mt.som.silencioso', S.somSilencioso); cancelBeeps(); try{ AC && AC.close(); }catch(e){} AC = null; unlockAudio(); if(S.rest && !S.rest.over) scheduleBeeps((S.rest.end-Date.now())/1000); return; }
+  if(id==='som-notif'){ NOTIF = Object.assign({}, NOTIF, { descanso: el.checked }); D.salvarNotifPrefs(UID, NOTIF).catch(()=>toast('Não consegui salvar agora. Confira a internet.', true)); if(el.checked) agendarAvisoDescanso(S.rest); else cancelarAvisoDescanso(S.rest); return; }
   if(id==='f-cardfoto'){ carregarFotoCard(el.files && el.files[0]); return; }
   if(id==='exsel'){ S.exSel = el.value; render(); }
   else if(id==='msel'){ S.mSel = el.value; render(); }

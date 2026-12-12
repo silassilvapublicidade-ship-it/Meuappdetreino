@@ -319,7 +319,7 @@ class Fake:
         if body.get('tipo') == 'status':
             return await self.j(route, {'chave': False, 'valida': False, 'modelo': 'claude-sonnet-5-5'})
         if name == 'notificar':
-            self.fn_calls.append({'tipo': 'notificar:' + body.get('tipo', '')})
+            self.fn_calls.append({'tipo': 'notificar:' + body.get('tipo', ''), 'body': body})
             return await self.j(route, {'ok': True, 'enviados': 1})
         self.fn_calls.append({'tipo': body['tipo'], 'n': len(body['arquivos']), 'types': [a['type'] for a in body['arquivos']], 'sizes': [len(a['data']) for a in body['arquivos']]})
         if body['tipo'] == 'avaliacao':

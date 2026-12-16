@@ -24,6 +24,15 @@ async def main():
         await pg.click('[data-a=ob-modelo]'); await pg.wait_for_selector('#f-nome'); await pg.click('[data-a=f-save]'); await pg.wait_for_selector('.wcard')
         await pg.reload(); await pg.wait_for_selector('.hero')
 
+        # 0) sem chave ainda: o treino salvo leva para a configuração
+        await pg.click('[data-a=start]'); await pg.wait_for_selector('#set-0-0')
+        await pg.click('#set-0-0 .chk'); await pg.click('[data-a=rest-skip]'); await pg.click('[data-a=finish]'); await pg.click('[data-a=save]')
+        await pg.wait_for_selector('#sheet [data-a=watch]', timeout=10000); await pg.click('[data-a=close]')
+        await pg.click('#nav-treinos'); await pg.click('[data-a=tr-tab][data-t=historico]')
+        await pg.click('[data-a=hist]'); await pg.wait_for_selector('#sheet [data-a=watch]')
+        await pg.click('#sheet [data-a=watch]'); await pg.wait_for_selector('[data-a=saude-chave]'); await pg.click('[data-a=close]')
+        await pg.click('#nav-hoje') if await pg.query_selector('#nav-hoje') else None
+
         # 1) perfil > Apple Watch > gerar chave
         await pg.click('[data-a=perfil]'); await pg.click('[data-a=watch]'); await pg.wait_for_selector('[data-a=saude-chave]')
         await pg.click('[data-a=saude-chave]'); await pg.wait_for_selector('#saude-chave')

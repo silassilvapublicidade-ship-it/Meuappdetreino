@@ -3448,6 +3448,8 @@ function histDetail(id){
       <div class="tile"><div class="k">Calorias${c.kcalEst?' (est.)':''}</div><div class="v">${c.kcal?fmtInt(c.kcal):'—'}</div></div></div>
       ${saudeHtml(s)}${s.notes?`<div class="dex"><b>Observações</b><div>${esc(s.notes)}</div></div>`:''}
       <div class="btns" style="margin-top:14px"><button class="btn primary" data-a="share" data-t="semana" data-id="${esc(s.id)}">${ICON.share} Compartilhar imagem</button>
+      ${s.saude || Date.now()-s.start > 36*3600e3 ? '' : SAUDE_ON ? `<a class="btn" href="${ATALHO_URL}" data-a="saude-run" data-id="${esc(s.id)}">⌚ Puxar batimentos do Apple Watch</a>`
+      : ehIOS() ? `<button class="btn" data-a="watch">⌚ Puxar batimentos do Apple Watch</button>` : ''}
       <button class="btn" data-a="h-edit" data-id="${esc(s.id)}">${ICON.edit} Editar</button>
       <button class="btn danger" data-a="hdel" data-id="${esc(s.id)}">Excluir</button>
       <button class="btn ghost" data-a="close">Fechar</button></div>`);
@@ -3465,7 +3467,8 @@ function histDetail(id){
     ${s.esforco || (s.dor||[]).length ? `<div class="dex"><b>Como foi</b><div>${s.esforco ? ESFORCO[s.esforco-1][1]+' '+ESFORCO[s.esforco-1][2] : ''}${s.esforco && (s.dor||[]).length ? ' · ' : ''}${(s.dor||[]).length ? 'Dor: '+s.dor.map(k=>(DORES.find(x=>x[0]===k)||[k,k])[1].toLowerCase()).join(', ') : ''}</div></div>` : ''}
     ${saudeHtml(s)}${ex}${s.notes?`<div class="dex"><b>Observações</b><div>${esc(s.notes)}</div></div>`:''}
     <div class="btns" style="margin-top:14px"><button class="btn primary" data-a="share" data-t="semana" data-id="${esc(s.id)}">${ICON.share} Compartilhar imagem</button>
-    ${SAUDE_ON && !s.saude && Date.now()-s.start < 36*3600e3 ? `<a class="btn" href="${ATALHO_URL}" data-a="saude-run" data-id="${esc(s.id)}">⌚ Puxar batimentos do Apple Watch</a>` : ''}
+    ${s.saude || Date.now()-s.start > 36*3600e3 ? '' : SAUDE_ON ? `<a class="btn" href="${ATALHO_URL}" data-a="saude-run" data-id="${esc(s.id)}">⌚ Puxar batimentos do Apple Watch</a>`
+      : ehIOS() ? `<button class="btn" data-a="watch">⌚ Puxar batimentos do Apple Watch</button>` : ''}
     <button class="btn" data-a="h-edit" data-id="${esc(s.id)}">${ICON.edit} Corrigir cargas e repetições</button>
     <button class="btn" data-a="copy" data-id="${esc(s.id)}">Copiar resumo</button>
     <button class="btn danger" data-a="hdel" data-id="${esc(s.id)}">Excluir este treino</button>

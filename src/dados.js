@@ -17,7 +17,7 @@ export function linhaParaTreino(r){
     id: r.id, planId: r.plan_id, letter: r.letter, wname: r.workout_name || '',
     start: Date.parse(r.started_at), end: r.ended_at ? Date.parse(r.ended_at) : null,
     dur: r.dur_s || 0, notes: r.notes || '', ex: Array.isArray(r.ex) ? r.ex : [],
-    vol: r.vol || 0, done: r.sets_done || 0, total: r.sets_total || 0, esforco: r.esforco || null, dor: Array.isArray(r.dor) ? r.dor : []
+    vol: r.vol || 0, done: r.sets_done || 0, total: r.sets_total || 0, esforco: r.esforco || null, dor: Array.isArray(r.dor) ? r.dor : [], saude: r.saude || null
   };
 }
 function treinoParaLinha(uid, s){
@@ -37,7 +37,7 @@ function linhaParaFicha(r){
 export async function carregarTudo(uid){
   const desde = new Date(Date.now() - 70*864e5).toISOString().slice(0,10);
   const [perfil, fichas, treinos, peso, aval, fotos, rascunho, videos, editor, admin, avisos, catalogo, agua, sono, cochilos] = await Promise.all([
-    sb.from('profiles').select('nome,avatar_path,instagram,meta_peso,meta_gordura,meta_data,notif,lembrete_hora,missoes,tema,agua_meta,sono_meta,sono_acordar,inicio,sono_aberta').eq('id', uid).maybeSingle().then(ok),
+    sb.from('profiles').select('nome,avatar_path,instagram,meta_peso,meta_gordura,meta_data,notif,lembrete_hora,missoes,tema,agua_meta,sono_meta,sono_acordar,inicio,sono_aberta,saude_chave_hash').eq('id', uid).maybeSingle().then(ok),
     sb.from('plans').select('*').order('created_at', { ascending: true }).then(ok),
     sb.from('sessions').select('*').order('started_at', { ascending: false }).limit(1000).then(ok),
     sb.from('body_weights').select('d,kg').order('d', { ascending: true }).then(ok),
@@ -57,6 +57,7 @@ export async function carregarTudo(uid){
     nome: perfil && perfil.nome || '',
     avatar: perfil && perfil.avatar_path || '',
     instagram: perfil && perfil.instagram || '',
+    saude: !!(perfil && perfil.saude_chave_hash),
     notif: Object.assign({ grupo: true, reacoes: true, lembrete: true, resumo: true, avisos: true, sono: true, fotos: true, treino: true }, perfil && perfil.notif || {}),
     missoes: perfil && Array.isArray(perfil.missoes) ? perfil.missoes : [],
     tema: perfil && perfil.tema || '',
@@ -242,6 +243,10 @@ export async function salvarAparelho(uid, sub){
   ok(await sb.from('push_subs').upsert({ endpoint: sub.endpoint, user_id: uid, p256dh: sub.keys.p256dh, auth: sub.keys.auth, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' }));
 }
 export async function apagarAparelho(endpoint){ if(endpoint) ok(await sb.from('push_subs').delete().eq('endpoint', endpoint)); }
+// Apple Watch: chave do Atalho do iPhone e batimentos gravados no treino
+export const URL_SAUDE = (URL_SB || '') + '/functions/v1/saude';
+export async function gerarChaveSaude(){ const { data, error } = await sb.rpc('saude_gerar_chave'); if(error) throw error; return data; }
+export async function saudeDoTreino(id){ const { data, error } = await sb.from('sessions').select('saude').eq('id', id).maybeSingle(); if(error) throw error; return data && data.saude || null; }
 // Aviso de fim do descanso por notificação (vibra mesmo com o celular no silencioso)
 export async function avisoDescanso(fim, texto){ const { error } = await sb.functions.invoke('notificar', { body: { tipo: 'descanso', fim, texto } }); if(error) throw error; }
 export async function cancelarAvisoDescanso(){ const { error } = await sb.functions.invoke('notificar', { body: { tipo: 'descanso', cancelar: true } }); if(error) throw error; }

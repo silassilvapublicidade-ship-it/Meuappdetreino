@@ -84,7 +84,7 @@ let EDITOR = false;       // só o editor (Silas) cadastra os links de vídeo
 let ADMIN = false;        // acesso à área do admin
 let AVISOS = [];          // avisos do admin para todos
 let METAS = { peso:null, gordura:null, data:null };
-let NOTIF = { grupo:true, reacoes:true, lembrete:true, resumo:true }, LEM_HORA = '';
+let NOTIF = { grupo:true, reacoes:true, lembrete:true, resumo:true }, LEM_HORA = '', SAUDE_ON = false;
 let MISSOES = [], TEMA = 'neon', AGUA = { dias:{}, manual:null }, SONO = { noites:{}, meta:null, acordar:'' }, COCHILOS = [];
 const VERSAO = typeof __VERSAO__ !== 'undefined' ? __VERSAO__ : 'dev';
 const S = {
@@ -886,6 +886,8 @@ function resumoTreinoSheet(s, prs, extra, selo){
       <button class="rs-b" data-a="evo" data-t="conquistas"><span aria-hidden="true">⭐</span><b>${esc(nivel(pontos()).nome)}</b><small>nível</small></button></div>
     ${extra?`<p class="rs-extra">${esc(extra.trim())}</p>`:''}
     ${linhas?`<p class="lbl" style="margin-top:16px">Melhor série de cada exercício</p><ul class="rs-ex">${linhas}</ul>`:''}
+    ${SAUDE_ON ? `<a class="btn" style="margin-top:14px" href="${ATALHO_URL}" data-a="saude-run" data-id="${esc(s.id)}">⌚ Puxar batimentos do Apple Watch</a>`
+      : ehIOS() ? `<button class="btn ghost" data-a="watch" style="margin-top:12px">⌚ Usa Apple Watch? Traga os batimentos para o treino</button>` : ''}
     <div class="btns" style="margin-top:16px"><button class="btn primary" data-a="rs-share">${ICON.share} Compartilhar card</button><button class="btn ghost" data-a="close">Fechar</button></div>`);
   S.rsCard = { s, titulo: 'Treino '+s.letter+' salvo!'+extra, selo };
   if(prs && prs.length || selo){ confete(prs && prs.length ? 1.3 : 1); vibrar([60,50,60]); somFesta(); }
@@ -3384,6 +3386,57 @@ function discardPrompt(){
     <div class="btns"><button class="btn danger" data-a="discard-yes">Descartar treino</button><button class="btn ghost" data-a="close">Cancelar</button></div>`);
 }
 function discard(){ S.draft=null; LS.set(kDraft(), null); D.apagarRascunho(UID); stopRest(); closeSheet(true); go('hoje'); }
+// ---------- Apple Watch (batimentos via Atalho do iPhone) ----------
+const ATALHO_NOME = 'Meus Treinos';
+const ATALHO_URL = 'shortcuts://run-shortcut?name='+encodeURIComponent(ATALHO_NOME);
+function saudeTxt(h){ return h ? `❤️ ${h.fc_med} bpm de média · pico ${h.fc_max}${h.kcal ? ` · 🔥 ${fmtInt(h.kcal)} kcal` : ''}` : ''; }
+function saudeHtml(s){ return s.saude ? `<div class="dex"><b>⌚ Apple Watch</b><div>${saudeTxt(s.saude)}</div></div>` : ''; }
+let saudeChaveNova = '';
+function watchSheet(){
+  const copiar = (v, rot)=>`<button class="btn sm" data-a="copiar" data-v="${esc(v)}" data-msg="${esc(rot)}" style="width:auto">Copiar</button>`;
+  const passo = (n, t)=>`<li style="margin:0 0 10px"><b>${n}.</b> ${t}</li>`;
+  openSheet(`<h2>⌚ Apple Watch</h2>
+    <p>Traga os batimentos e as calorias do relógio para os seus treinos. Quem faz isso é um atalho no app <b>Atalhos</b> do iPhone, que lê o app Saúde e manda para cá.</p>
+    <p class="lbl" style="margin-top:14px">1. Sua chave</p>
+    ${saudeChaveNova ? `<div class="fld-at" style="gap:8px"><input class="inp" id="saude-chave" value="${esc(saudeChaveNova)}" readonly style="font-family:monospace;font-size:13px">${copiar(saudeChaveNova, 'Chave copiada. Cole no campo "chave" do atalho.')}</div>
+        <p class="note">Ela só aparece agora. Cole no atalho e não mande para ninguém.</p>`
+      : `<p class="note" style="margin-top:0">${SAUDE_ON ? 'Você já tem uma chave no atalho. Se perdeu ou trocou de celular, gere outra (a antiga para de funcionar).' : 'A chave liga o atalho à sua conta, sem usar a sua senha.'}</p>
+        <button class="btn" data-a="saude-chave">${SAUDE_ON ? 'Gerar nova chave' : 'Gerar minha chave'}</button>`}
+    <p class="lbl" style="margin-top:16px">2. Montar o atalho (uma vez só)</p>
+    <ol style="padding-left:0;list-style:none;margin:0;font-size:14px;line-height:1.45">
+      ${passo(1, 'Abra o app <b>Atalhos</b>, toque em <b>+</b> e dê o nome <b>'+ATALHO_NOME+'</b> (tem que ser esse nome).')}
+      ${passo(2, 'Adicione a ação <b>Amostras de Saúde</b> (Buscar/Encontrar Amostras de Saúde). Tipo: <b>Frequência Cardíaca</b>. Data de Início: <b>é hoje</b>.')}
+      ${passo(3, 'Adicione outra <b>Amostras de Saúde</b>. Tipo: <b>Energia Ativa</b>. Data de Início: <b>é hoje</b>.')}
+      ${passo(4, `Adicione <b>Obter Conteúdo do URL</b> e cole este endereço: ${copiar(D.URL_SAUDE, 'Endereço copiado.')}<br>Toque na setinha: Método <b>POST</b>, Corpo da Solicitação <b>Formulário</b>. Adicione 5 campos de <b>Texto</b>:
+        <ul style="margin:6px 0 0;padding-left:18px">
+          <li><b>chave</b>: cole a sua chave</li>
+          <li><b>fc</b>: a 1ª "Amostras de Saúde" e, tocando nela, <b>Valor</b></li>
+          <li><b>fc_hora</b>: a 1ª "Amostras de Saúde" › <b>Data de Início</b></li>
+          <li><b>kcal</b>: a 2ª "Amostras de Saúde" › <b>Valor</b></li>
+          <li><b>kcal_hora</b>: a 2ª "Amostras de Saúde" › <b>Data de Início</b></li></ul>`)}
+      ${passo(5, 'Adicione <b>Mostrar Notificação</b> com o <b>Conteúdo do URL</b>. Pronto!')}
+    </ol>
+    <p class="lbl" style="margin-top:6px">3. No dia a dia</p>
+    <p class="note" style="margin-top:0">Comece o treino de <b>Musculação</b> no relógio. Depois de salvar o treino aqui, toque em <b>⌚ Puxar batimentos do Apple Watch</b>. Na primeira vez, o iPhone pede acesso ao app Saúde: permita.</p>
+    <div class="btns" style="margin-top:14px"><button class="btn ghost" data-a="close">Fechar</button></div>`);
+}
+async function conferirSaude(){
+  const w = S.saudeEspera; if(!w || Date.now()-w.t > 10*60e3) return;
+  for(const ms of [1200, 3000, 6000]){
+    await new Promise(r=>setTimeout(r, ms));
+    if(S.saudeEspera!==w) return;
+    try{
+      const h = await D.saudeDoTreino(w.id);
+      if(h && h.em && Date.parse(h.em) >= w.t - 5000){
+        S.saudeEspera = null;
+        const s = S.sessions.find(x=>x.id===w.id); if(s) s.saude = h;
+        guardarCache(); toast('⌚ '+saudeTxt(h));
+        if(S.view==='historico') render();
+        return;
+      }
+    }catch(e){}
+  }
+}
 function histDetail(id){
   const s = S.sessions.find(x=>x.id===id); if(!s) return;
   if(ehCardio(s)){
@@ -3393,7 +3446,7 @@ function histDetail(id){
       <div class="sum"><div class="tile"><div class="k">Tempo</div><div class="v">${mins(s.dur)}<small> min</small></div></div>
       ${aula && !c.km ? `<div class="tile"><div class="k">Intensidade</div><div class="v sm" style="text-transform:capitalize">${esc(c.intens||'—')}</div></div>` : `<div class="tile"><div class="k">Distância</div><div class="v">${c.km?fmtN(c.km,2)+'<small> km</small>':'—'}</div></div>`}
       <div class="tile"><div class="k">Calorias${c.kcalEst?' (est.)':''}</div><div class="v">${c.kcal?fmtInt(c.kcal):'—'}</div></div></div>
-      ${s.notes?`<div class="dex"><b>Observações</b><div>${esc(s.notes)}</div></div>`:''}
+      ${saudeHtml(s)}${s.notes?`<div class="dex"><b>Observações</b><div>${esc(s.notes)}</div></div>`:''}
       <div class="btns" style="margin-top:14px"><button class="btn primary" data-a="share" data-t="semana" data-id="${esc(s.id)}">${ICON.share} Compartilhar imagem</button>
       <button class="btn" data-a="h-edit" data-id="${esc(s.id)}">${ICON.edit} Editar</button>
       <button class="btn danger" data-a="hdel" data-id="${esc(s.id)}">Excluir</button>
@@ -3410,8 +3463,9 @@ function histDetail(id){
     <div class="tile"><div class="k">Séries</div><div class="v">${s.done}<small>/${s.total}</small></div></div>
     <div class="tile"><div class="k">Exercícios</div><div class="v">${(s.ex||[]).length}</div></div></div>
     ${s.esforco || (s.dor||[]).length ? `<div class="dex"><b>Como foi</b><div>${s.esforco ? ESFORCO[s.esforco-1][1]+' '+ESFORCO[s.esforco-1][2] : ''}${s.esforco && (s.dor||[]).length ? ' · ' : ''}${(s.dor||[]).length ? 'Dor: '+s.dor.map(k=>(DORES.find(x=>x[0]===k)||[k,k])[1].toLowerCase()).join(', ') : ''}</div></div>` : ''}
-    ${ex}${s.notes?`<div class="dex"><b>Observações</b><div>${esc(s.notes)}</div></div>`:''}
+    ${saudeHtml(s)}${ex}${s.notes?`<div class="dex"><b>Observações</b><div>${esc(s.notes)}</div></div>`:''}
     <div class="btns" style="margin-top:14px"><button class="btn primary" data-a="share" data-t="semana" data-id="${esc(s.id)}">${ICON.share} Compartilhar imagem</button>
+    ${SAUDE_ON && !s.saude && Date.now()-s.start < 36*3600e3 ? `<a class="btn" href="${ATALHO_URL}" data-a="saude-run" data-id="${esc(s.id)}">⌚ Puxar batimentos do Apple Watch</a>` : ''}
     <button class="btn" data-a="h-edit" data-id="${esc(s.id)}">${ICON.edit} Corrigir cargas e repetições</button>
     <button class="btn" data-a="copy" data-id="${esc(s.id)}">Copiar resumo</button>
     <button class="btn danger" data-a="hdel" data-id="${esc(s.id)}">Excluir este treino</button>
@@ -3646,6 +3700,7 @@ function perfilSheet(){
     <div class="btns" style="margin-top:16px">
       <button class="btn" data-a="grupo">${ICON.users} Grupo da família${S.grupo?' · '+esc(S.grupo.nome):''}</button>
       <button class="btn" data-a="notif">${ICON.bell} Notificações</button>
+      ${ehIOS() || SAUDE_ON ? `<button class="btn" data-a="watch">⌚ Apple Watch</button>` : ''}
       <button class="btn" data-a="temas">🎨 Temas do app</button>
       ${!estaInstalado()?`<button class="btn" data-a="instalar">📲 Instalar o app na tela inicial</button>`:''}
       ${ADMIN?`<button class="btn adm" data-a="go-close" data-v="admin">${ICON.shield} Área do admin</button>`:''}
@@ -3883,6 +3938,10 @@ document.addEventListener('click', async e=>{
     case 'tecnica': tecnicaSheet(t.dataset.t); break;
     case 'vivo': vivoSheet(); break;
     case 'notif': closeSheet(true); notifSheet(); break;
+    case 'watch': saudeChaveNova = ''; closeSheet(true); watchSheet(); break;
+    case 'saude-chave': try{ saudeChaveNova = await D.gerarChaveSaude(); SAUDE_ON = true; watchSheet(); }catch(err){ toast('Não consegui gerar a chave agora. Confira a internet.', true); } break;
+    case 'saude-run': S.saudeEspera = { id: t.dataset.id, t: Date.now() }; break;
+    case 'copiar': try{ await navigator.clipboard.writeText(t.dataset.v); toast(t.dataset.msg || 'Copiado.'); }catch(err){ const i = $('#saude-chave'); if(i){ i.focus(); i.select(); } toast('Não consegui copiar. Selecione e copie manualmente.', true); } break;
     case 'seq': closeSheet(true); seqSheet(); break;
     case 'trocar-treino': trocarTreinoSheet(); break;
     case 'missoes': closeSheet(true); missoesSheet(); break;
@@ -4136,7 +4195,7 @@ document.addEventListener('submit', e=>{
   else if(e.target.id==='f-nova') salvarNovaSenha();
 });
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && !$('#sheet').hidden) closeSheet(); });
-document.addEventListener('visibilitychange', ()=>{ if(document.hidden){ guardarCache(); return; } if(!document.hidden){ tickRest(); tickClock(); if(S.draft && S.view==='sessao') pedirTelaAcesa(); atualizarVivo(); conferirAberta(); setTimeout(avisoTreinoEsquecido, 400); } });
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden){ guardarCache(); return; } if(!document.hidden){ tickRest(); tickClock(); if(S.draft && S.view==='sessao') pedirTelaAcesa(); atualizarVivo(); conferirAberta(); setTimeout(avisoTreinoEsquecido, 400); conferirSaude(); } });
 window.addEventListener('online', ()=>{ if(!UID) return; if(S.offline) carregar(true); else { enviarPendentes(); carregarGrupo(); } });
 window.addEventListener('offline', ()=>{ if(UID){ S.sync = 'offline'; renderStatus(); } });
 
@@ -4176,7 +4235,7 @@ async function carregar(silencioso){
 function aplicarDados(d, doAparelho, silencioso, doCache, semRedesenhar){
   S.offline = doAparelho;
   try{
-    NOME = d.nome || NOME; AVATAR = d.avatar; INSTA = d.instagram; AVATAR_IMG = null; METAS = d.metas || METAS; NOTIF = d.notif || NOTIF; LEM_HORA = d.lembreteHora || '';
+    NOME = d.nome || NOME; AVATAR = d.avatar; INSTA = d.instagram; AVATAR_IMG = null; METAS = d.metas || METAS; NOTIF = d.notif || NOTIF; LEM_HORA = d.lembreteHora || ''; if(d.saude!=null) SAUDE_ON = !!d.saude;
     MISSOES = Array.isArray(d.missoes) ? d.missoes : [];
     AGUA = { dias: Object.assign({}, d.agua || {}, LS.get('mt.agua.pend.'+UID, {})), manual: d.aguaMeta || null };
     TEMA = d.tema || LS.get('mt.tema.'+UID, 'neon') || 'neon';

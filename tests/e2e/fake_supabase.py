@@ -202,6 +202,10 @@ class Fake:
         now = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
         if fn.startswith('admin_') and uid not in self.admins:
             return await self.j(route, {'code': 'P0001', 'message': 'sem_permissao'}, 400)
+        if fn == 'saude_gerar_chave':
+            for pr in self.tables['profiles']:
+                if pr['id'] == uid: pr['saude_chave_hash'] = 'hash-teste'
+            return await self.j(route, 'chave-teste-1234567890abc')
         if fn == 'admin_resumo':
             return await self.j(route, {'usuarios': len(self.users), 'treinos': len(self.tables['sessions']), 'treinos_7d': len(self.tables['sessions']), 'treinos_30d': len(self.tables['sessions']),
                 'ativos_7d': len({x['user_id'] for x in self.tables['sessions']}), 'fichas': len(self.tables['plans']), 'avaliacoes': len(self.tables['assessments']), 'fotos': len(self.files),

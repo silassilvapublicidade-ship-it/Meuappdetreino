@@ -71,11 +71,15 @@ Deno.serve(async (req) => {
       const med = Math.round(dentro.reduce((a, x) => a + x.v, 0) / dentro.length);
       const max = Math.round(Math.max(...dentro.map((x) => x.v)));
       const kcal = Math.round(kc.filter((x) => x.t >= ini && x.t <= fim).reduce((a, x) => a + x.v, 0));
-      const saude = { fc_med: med, fc_max: max, kcal: kcal || null, n: dentro.length, fonte: "apple", em: new Date().toISOString() };
+      const kcN = kc.filter((x) => x.t >= ini && x.t <= fim).length;
+      const saude = { fc_med: med, fc_max: max, kcal: kcal || null, n: dentro.length, kcal_n: kcN, fonte: "apple", em: new Date().toISOString() };
+      console.log("saude", JSON.stringify({ fcV: fcV.length, fcD: fcD.filter((x) => x != null).length, kV: kV.length, kD: kD.filter((x) => x != null).length, kcN, ex_kcal: String(c.kcal ?? "").slice(0, 60), ex_kh: String(c.kcal_hora ?? "").slice(0, 60) }));
       const { error } = await sb.from("sessions").update({ saude }).eq("id", s.id);
       if (error) throw error;
       const nome = s.letter === "CARDIO" ? String(s.workout_name || "Cardio") : `Treino ${s.letter}${s.workout_name ? " · " + s.workout_name : ""}`;
-      return resp(`✅ ${nome}\n❤️ ${med} bpm de média (pico ${max})${kcal ? ` · 🔥 ${kcal} kcal` : ""}`);
+      const dica = dentro.length < 60 ? "\nℹ️ Poucas medições: inicie o treino de Musculação no Apple Watch para medir o tempo todo." : "";
+      const semKcal = kcal ? "" : `\n🔥 Calorias: ${kV.length ? `recebi ${kV.length} amostras, ${kD.filter((x) => x != null).length} com horário, ${kcN} no treino` : "não recebi nenhuma (confira o campo kcal)"}`;
+      return resp(`✅ ${nome}\n❤️ ${med} bpm de média (pico ${max})${kcal ? ` · 🔥 ${kcal} kcal` : ""}${semKcal}${dica}`);
     }
     return resp((treinos || []).length
       ? "⚠️ Não achei batimentos no horário do seu último treino. Inicie o treino de Musculação no Apple Watch e rode o atalho depois de salvar o treino no app."

@@ -63,6 +63,8 @@ Deno.serve(async (req) => {
     const desde = new Date(Date.now() - 36 * 3600e3).toISOString();
     const { data: treinos } = await sb.from("sessions").select("id,letter,workout_name,started_at,ended_at,dur_s")
       .eq("user_id", perfil.id).gte("started_at", desde).order("started_at", { ascending: false });
+    const feitos: string[] = [];
+    let dica = "";
     for (const s of treinos || []) {
       const ini = Date.parse(s.started_at) - 120e3;
       const fim = (s.ended_at ? Date.parse(s.ended_at) : Date.parse(s.started_at) + (s.dur_s || 0) * 1000) + 120e3;
@@ -70,17 +72,17 @@ Deno.serve(async (req) => {
       if (dentro.length < 3) continue;
       const med = Math.round(dentro.reduce((a, x) => a + x.v, 0) / dentro.length);
       const max = Math.round(Math.max(...dentro.map((x) => x.v)));
-      const kcal = Math.round(kc.filter((x) => x.t >= ini && x.t <= fim).reduce((a, x) => a + x.v, 0));
-      const kcN = kc.filter((x) => x.t >= ini && x.t <= fim).length;
-      const saude = { fc_med: med, fc_max: max, kcal: kcal || null, n: dentro.length, kcal_n: kcN, fonte: "apple", em: new Date().toISOString() };
-      console.log("saude", JSON.stringify({ fcV: fcV.length, fcD: fcD.filter((x) => x != null).length, kV: kV.length, kD: kD.filter((x) => x != null).length, kcN, ex_kcal: String(c.kcal ?? "").slice(0, 60), ex_kh: String(c.kcal_hora ?? "").slice(0, 60) }));
+      const noTreino = kc.filter((x) => x.t >= ini && x.t <= fim);
+      const kcal = Math.round(noTreino.reduce((a, x) => a + x.v, 0));
+      const saude = { fc_med: med, fc_max: max, kcal: kcal || null, n: dentro.length, kcal_n: noTreino.length, fonte: "apple", em: new Date().toISOString() };
       const { error } = await sb.from("sessions").update({ saude }).eq("id", s.id);
       if (error) throw error;
       const nome = s.letter === "CARDIO" ? String(s.workout_name || "Cardio") : `Treino ${s.letter}${s.workout_name ? " · " + s.workout_name : ""}`;
-      const dica = dentro.length < 60 ? "\nℹ️ Poucas medições: inicie o treino de Musculação no Apple Watch para medir o tempo todo." : "";
-      const semKcal = kcal ? "" : `\n🔥 Calorias: ${kV.length ? `recebi ${kV.length} amostras, ${kD.filter((x) => x != null).length} com horário, ${kcN} no treino` : "não recebi nenhuma (confira o campo kcal)"}`;
-      return resp(`✅ ${nome}\n❤️ ${med} bpm de média (pico ${max})${kcal ? ` · 🔥 ${kcal} kcal` : ""}${semKcal}${dica}`);
+      const hora = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(new Date(s.started_at));
+      feitos.push(`✅ ${nome} (${hora})\n❤️ ${med} bpm de média (pico ${max})${kcal ? ` · 🔥 ${kcal} kcal` : ""}`);
+      if (dentro.length < 60) dica = "\nℹ️ Poucas medições: inicie o treino de Musculação no Apple Watch para medir o tempo todo.";
     }
+    if (feitos.length) return resp(feitos.join("\n") + dica);
     return resp((treinos || []).length
       ? "⚠️ Não achei batimentos no horário do seu último treino. Inicie o treino de Musculação no Apple Watch e rode o atalho depois de salvar o treino no app."
       : "⚠️ Não achei treino salvo no app nas últimas 36 horas. Salve o treino primeiro e depois rode o atalho.");

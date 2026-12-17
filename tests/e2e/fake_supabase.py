@@ -13,7 +13,7 @@ class Fake:
     def __init__(self):
         self.users = {}      # email -> {id, email, password, nome}
         self.tokens = {}     # token -> user id
-        self.tables = {t: [] for t in ['profiles', 'plans', 'sessions', 'drafts', 'body_weights', 'assessments', 'photos', 'groups', 'group_members', 'exercise_videos', 'video_editores', 'app_avisos', 'app_erros', 'exercise_catalog', 'group_reactions', 'push_subs', 'agua', 'sono', 'sono_cochilos']}
+        self.tables = {t: [] for t in ['profiles', 'plans', 'sessions', 'drafts', 'body_weights', 'assessments', 'photos', 'groups', 'group_members', 'exercise_videos', 'video_editores', 'app_avisos', 'app_erros', 'exercise_catalog', 'group_reactions', 'push_subs', 'agua', 'sono', 'sono_cochilos', 'dieta_dias', 'descanso_aviso']}
         self.admins = set()
         self.editores = set()
         self.files = {}

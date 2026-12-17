@@ -1,3 +1,4 @@
+import { analisarItem, somarItens } from './alimentos.js';
 import '@fontsource/montserrat/latin-500.css';
 import '@fontsource/montserrat/latin-600.css';
 import '@fontsource/montserrat/latin-700.css';
@@ -85,6 +86,7 @@ let ADMIN = false;        // acesso à área do admin
 let AVISOS = [];          // avisos do admin para todos
 let METAS = { peso:null, gordura:null, data:null };
 let NOTIF = { grupo:true, reacoes:true, lembrete:true, resumo:true }, LEM_HORA = '', SAUDE_ON = false;
+let DIETA = { plano:null, dias:{} }, dietaT = null, DT_ED = null;
 let MISSOES = [], TEMA = 'neon', AGUA = { dias:{}, manual:null }, SONO = { noites:{}, meta:null, acordar:'' }, COCHILOS = [];
 const VERSAO = typeof __VERSAO__ !== 'undefined' ? __VERSAO__ : 'dev';
 const S = {
@@ -1057,6 +1059,154 @@ async function salvarMetaAguaSheet(){
   catch(e){ toast('Não consegui salvar agora. Confira a internet.', true); }
 }
 
+/* ----- Dieta ----- */
+function refeicoes(){ return (DIETA.plano && Array.isArray(DIETA.plano.refeicoes)) ? DIETA.plano.refeicoes : []; }
+function marcasDe(dk){ return DIETA.dias[dk] || {}; }
+function minHora(h){ const [a,b] = String(h||'0:0').split(':').map(Number); return (a||0)*60+(b||0); }
+const TOT_REF = new WeakMap();
+function totRef(r){ let t = TOT_REF.get(r); if(!t){ t = somarItens(r.itens); TOT_REF.set(r, t); } return t; }
+function dietaDia(dk){
+  const R = refeicoes(), M = marcasDe(dk);
+  let feitas = 0, kcal = 0, p = 0, planKcal = 0, planP = 0, aprox = false;
+  R.forEach(r=>{ const t = totRef(r), m = M[r.id]; planKcal += t.kcal; planP += t.p;
+    if(m && m.s!=='pulei'){ feitas++; kcal += t.kcal; p += t.p; if(m.s==='outro') aprox = true; } });
+  return { R, M, feitas, total: R.length, kcal, p, planKcal, planP, aprox };
+}
+function proximaRefeicao(dk){
+  const d = new Date(), agora = d.getHours()*60 + d.getMinutes(), M = marcasDe(dk);
+  const pend = refeicoes().filter(r=>!M[r.id]);
+  return pend.find(r=>minHora(r.hora) >= agora - 90) || pend[pend.length-1] || null;
+}
+function salvarDietaDepois(){
+  clearTimeout(dietaT);
+  dietaT = setTimeout(async ()=>{
+    const pend = LS.get('mt.dieta.pend.'+UID, {}); if(!Object.keys(pend).length) return;
+    try{ await D.salvarDietaDias(UID, pend); LS.set('mt.dieta.pend.'+UID, {}); }catch(e){ /* tenta de novo na próxima abertura */ }
+  }, 700);
+}
+function marcarRefeicao(id, st, obs, dk){
+  dk = dk || chaveDia(Date.now());
+  const M = Object.assign({}, marcasDe(dk));
+  if(!st) delete M[id]; else M[id] = Object.assign({ s: st, em: Date.now() }, obs ? { obs: String(obs).slice(0, 200) } : {});
+  DIETA.dias[dk] = M;
+  const pend = LS.get('mt.dieta.pend.'+UID, {}); pend[dk] = M; LS.set('mt.dieta.pend.'+UID, pend);
+  guardarCache(); salvarDietaDepois();
+  const d = dietaDia(dk);
+  if(st && st!=='pulei'){ vibrar(25); if(d.feitas===d.total && dk===chaveDia(Date.now())){ festa('🍽️', 'Dieta do dia completa!', 'Todas as refeições feitas. É a constância que dá resultado.'); confete(0.6); } }
+  atualizarDieta();
+}
+function atualizarDieta(){
+  const c = $('#dieta-card'); if(c) c.outerHTML = modDieta();
+  if(!$('#sheet').hidden && $('#dt-sheet')) dietaSheet(S.dietaDk);
+}
+function modDieta(){
+  if(!refeicoes().length) return linhaModulo('dieta', '🍽️', 'Dieta', 'Monte seu plano e marque as refeições do dia', 'dieta-editar');
+  if(completo('dieta')) return `<div class="section" id="dieta-card">${blocoDieta(chaveDia(Date.now()))}</div>`;
+  const dk = chaveDia(Date.now()), d = dietaDia(dk), prox = proximaRefeicao(dk);
+  const pct = d.planP ? Math.min(100, Math.round(d.p/d.planP*100)) : 0;
+  const resumo = d.feitas===d.total ? 'Todas as refeições feitas ✅' : prox ? `Próxima: ${esc(prox.hora)} · ${esc(prox.nome)}` : '';
+  return `<div class="section mod" data-mod="dieta" id="dieta-card"><button class="mod-h" data-a="dieta"><span class="mod-i" aria-hidden="true">🍽️</span><span class="mod-t"><b>Dieta · ${d.feitas} de ${d.total}</b><small>${resumo}<br>${Math.round(d.p)} de ${Math.round(d.planP)} g de proteína</small><span class="bar sm" aria-hidden="true"><i style="width:${pct}%"></i></span></span><span class="mod-c" aria-hidden="true">›</span></button>${prox && d.feitas<d.total ? `<button class="mod-a" data-a="ref-ok" data-id="${esc(prox.id)}" aria-label="Comi: ${esc(prox.nome)}">✅ Comi</button>` : ''}</div>`;
+}
+function blocoDieta(dk){
+  const hoje = chaveDia(Date.now()), d = dietaDia(dk), prox = dk===hoje && d.feitas<d.total ? proximaRefeicao(dk) : null;
+  const linhas = d.R.map(r=>{
+    const m = d.M[r.id], t = totRef(r), eProx = prox && prox.id===r.id;
+    const st = !m ? '' : m.s==='pulei' ? ' pulei' : m.s==='outro' ? ' outro' : ' ok';
+    const tag = !m ? (eProx ? '<span class="dt-tag">próxima</span>' : '') : m.s==='outro' ? '<span class="dt-tag">comi diferente</span>' : m.s==='pulei' ? '<span class="dt-tag off">pulei</span>' : '';
+    return `<div class="dt-r${st}${eProx?' prox':''}">
+      <button class="dt-ck" data-a="${m?'ref-desf':'ref-ok'}" data-id="${esc(r.id)}" data-dk="${dk}" aria-pressed="${!!m}" aria-label="${m?'Desmarcar':'Comi'}: ${esc(r.nome)}">${m ? (m.s==='pulei'?'–':'✓') : ''}</button>
+      <button class="dt-b" data-a="ref" data-id="${esc(r.id)}" data-dk="${dk}"><span class="dt-h"><b>${esc(r.hora)}</b> ${esc(r.nome)} ${tag}</span>
+        <small>${esc(r.itens.join(' · '))}</small>
+        <small class="dt-m">${Math.round(t.p)} g proteína · ${fmtInt(Math.round(t.kcal))} kcal</small>${m && m.obs ? `<small class="dt-o">📝 ${esc(m.obs)}</small>` : ''}</button></div>`;
+  }).join('');
+  return `<div class="card-h" style="margin:0 0 10px"><h2 class="h2" style="margin:0">🍽️ ${dk===hoje ? 'Dieta de hoje' : 'Dieta · '+esc(fmtDay(dk))}</h2><button class="link" data-a="dieta-editar">editar plano</button></div>
+    <div class="dt-tot"><div><b>${d.feitas}</b>/${d.total}<small>refeições</small></div><div><b>${d.aprox?'~':''}${Math.round(d.p)}</b>/${Math.round(d.planP)} g<small>proteína</small></div><div><b>${d.aprox?'~':''}${fmtInt(Math.round(d.kcal))}</b>/${fmtInt(Math.round(d.planKcal))}<small>kcal</small></div></div>
+    <div class="dt-l">${linhas}</div>`;
+}
+function adesaoDieta(dias){
+  const agora = new Date(), minAgora = agora.getHours()*60 + agora.getMinutes(), hoje = chaveDia(Date.now());
+  let total = 0, feitas = 0;
+  for(let j = 0; j < dias; j++){
+    const k = chaveDia(diaMenos(j).getTime()), M = marcasDe(k);
+    if(DIETA.plano && DIETA.plano.inicio && k < DIETA.plano.inicio && !Object.keys(M).length) continue;
+    refeicoes().forEach(r=>{ if(k===hoje && minHora(r.hora) > minAgora && !M[r.id]) return; total++; if(M[r.id] && M[r.id].s!=='pulei') feitas++; });
+  }
+  return total ? { pct: Math.round(feitas/total*100), feitas, total } : null;
+}
+function dietaSheet(dk){
+  if(!refeicoes().length){ dietaEditar(); return; }
+  dk = dk || chaveDia(Date.now()); S.dietaDk = dk;
+  const hoje = chaveDia(Date.now()), ontem = chaveDia(diaMenos(1).getTime());
+  const dias = Array.from({length:7}, (_,j)=>{ const dt = diaMenos(6-j), k = chaveDia(dt.getTime()), dd = dietaDia(k); return { k, wd: WD[dt.getDay()], pct: dd.total ? Math.round(dd.feitas/dd.total*100) : 0, n: dd.feitas, t: dd.total }; });
+  const barras = dias.map(x=>`<button class="ag-c${x.pct>=100?' ok':''}${x.k===dk?' sel':''}" data-a="dieta-dia" data-dk="${x.k}" aria-label="${x.wd}: ${x.n} de ${x.t} refeições"><small class="ag-l">${x.n||''}</small><span class="ag-t"><i style="height:${x.pct}%"></i></span><small>${x.wd}</small></button>`).join('');
+  const ad = adesaoDieta(7);
+  openSheet(`<div id="dt-sheet">${blocoDieta(dk)}
+    ${dk!==hoje ? `<button class="btn ghost sm" data-a="dieta-dia" data-dk="${hoje}" style="margin-top:10px">Voltar para hoje</button>` : `<button class="btn ghost sm" data-a="dieta-dia" data-dk="${ontem}" style="margin-top:10px">Marcar refeições de ontem</button>`}
+    <p class="lbl" style="margin-top:16px">Últimos 7 dias${ad ? ` · <b>${ad.pct}%</b> das refeições feitas` : ''}</p><div class="ag-hist" aria-label="Refeições feitas nos últimos 7 dias">${barras}</div>
+    <p class="note">Proteína e calorias são estimativas pela tabela de alimentos, usando o meio quando a quantidade é uma faixa (ex.: 150 a 200 g).</p>
+    <div class="btns"><button class="btn ghost" data-a="close">Fechar</button></div></div>`);
+}
+function refSheet(id, dk){
+  const r = refeicoes().find(x=>x.id===id); if(!r) return;
+  dk = dk || chaveDia(Date.now());
+  const m = marcasDe(dk)[id], t = totRef(r);
+  const itens = r.itens.map(txt=>{ const a = analisarItem(txt);
+    const info = !a ? '<small class="dt-q">não está na tabela</small>' : a.opcional ? '<small class="dt-q">opcional</small>' : `<small class="dt-q">${Math.round(a.p)} g prot · ${Math.round(a.kcal)} kcal${a.estimado?' (estimado)':''}</small>`;
+    return `<li><span>${esc(txt)}</span>${info}</li>`; }).join('');
+  openSheet(`<h2>${esc(r.hora)} · ${esc(r.nome)}</h2>
+    <ul class="dt-it">${itens}</ul>
+    <p class="dt-sum"><b>${Math.round(t.p)} g</b> de proteína · <b>${fmtInt(Math.round(t.kcal))}</b> kcal · ${Math.round(t.c)} g carbo · ${Math.round(t.g)} g gordura</p>
+    ${m ? `<p class="note">Marcado: <b>${m.s==='ok'?'comi':m.s==='outro'?'comi diferente':'pulei'}</b>${m.em?' às '+horaDe(m.em):''}${m.obs?' · '+esc(m.obs):''}</p>` : ''}
+    <div class="btns">
+      <button class="btn primary" data-a="ref-ok" data-id="${esc(id)}" data-dk="${dk}">✅ Comi</button>
+      <button class="btn" data-a="ref-outro-abrir">🔁 Comi diferente</button>
+      <div id="ref-outro" hidden><textarea class="inp" id="ref-obs" rows="2" placeholder="O que você comeu? Ex.: 2 pedaços de pizza">${m && m.obs ? esc(m.obs) : ''}</textarea><button class="btn" data-a="ref-outro" data-id="${esc(id)}" data-dk="${dk}" style="margin-top:8px">Salvar</button></div>
+      <button class="btn ghost" data-a="ref-pulei" data-id="${esc(id)}" data-dk="${dk}">⏭️ Pulei essa</button>
+      ${m ? `<button class="btn ghost" data-a="ref-desf" data-id="${esc(id)}" data-dk="${dk}">↩ Desmarcar</button>` : ''}
+      <button class="btn ghost" data-a="dieta-voltar">Voltar</button></div>`);
+}
+const DIETA_MODELO = [
+  { hora:'08:00', nome:'Café da manhã', itens:[] }, { hora:'12:30', nome:'Almoço', itens:[] },
+  { hora:'16:00', nome:'Lanche da tarde', itens:[] }, { hora:'20:00', nome:'Jantar', itens:[] } ];
+function lerEditorDieta(){
+  if(!DT_ED) return;
+  DT_ED.forEach((r,i)=>{ const h = $('#de-h-'+i), n = $('#de-n-'+i), t = $('#de-i-'+i);
+    if(h) r.hora = h.value; if(n) r.nome = n.value; if(t) r.itens = t.value.split('\n').map(x=>x.trim()).filter(Boolean); });
+}
+function totEditorTxt(itens){ const t = somarItens(itens);
+  return `${Math.round(t.p)} g proteína · ${fmtInt(Math.round(t.kcal))} kcal${t.desconhecidos.length ? ` · <span class="dt-q">não reconheci: ${esc(t.desconhecidos.join(', '))}</span>` : ''}`; }
+function dietaEditar(){
+  if(!DT_ED) DT_ED = JSON.parse(JSON.stringify(refeicoes().length ? refeicoes() : DIETA_MODELO));
+  const blocos = DT_ED.map((r,i)=>`<fieldset class="de-r"><div class="de-top"><input class="inp" type="time" id="de-h-${i}" value="${esc(r.hora||'')}" aria-label="Horário"><input class="inp" id="de-n-${i}" value="${esc(r.nome||'')}" placeholder="Nome da refeição" aria-label="Nome da refeição"><button class="btn ghost sm" data-a="de-rem" data-i="${i}" aria-label="Remover ${esc(r.nome||'refeição')}" style="width:auto">✕</button></div>
+    <textarea class="inp" id="de-i-${i}" data-de="${i}" rows="${Math.max(3, (r.itens||[]).length+1)}" placeholder="Um item por linha. Ex.:&#10;2 ovos&#10;120 g de frango">${esc((r.itens||[]).join('\n'))}</textarea>
+    <small class="dt-m" id="de-t-${i}">${totEditorTxt(r.itens)}</small></fieldset>`).join('');
+  const tot = DT_ED.reduce((a,r)=>{ const t = somarItens(r.itens); a.p += t.p; a.k += t.kcal; return a; }, {p:0,k:0});
+  openSheet(`<div id="de-sheet"><h2>🍽️ Plano de alimentação</h2>
+    <p class="note" style="margin-top:0">Escreva um item por linha, com a quantidade (ex.: <i>150 g de arroz</i>, <i>2 ovos</i>, <i>1 banana</i>). O app estima a proteína e as calorias.</p>
+    ${blocos}
+    <button class="btn ghost" data-a="de-add">+ Adicionar refeição</button>
+    <p class="dt-sum" id="de-tot">Total do dia: <b>${Math.round(tot.p)} g</b> de proteína · <b>${fmtInt(Math.round(tot.k))}</b> kcal</p>
+    <div class="btns"><button class="btn primary" data-a="de-salvar">Salvar plano</button><button class="btn ghost" data-a="de-cancelar">Cancelar</button></div></div>`);
+}
+function atualizarTotEditor(i){
+  lerEditorDieta();
+  const el = $('#de-t-'+i); if(el && DT_ED[i]) el.innerHTML = totEditorTxt(DT_ED[i].itens);
+  const tot = DT_ED.reduce((a,r)=>{ const t = somarItens(r.itens); a.p += t.p; a.k += t.kcal; return a; }, {p:0,k:0});
+  const t = $('#de-tot'); if(t) t.innerHTML = `Total do dia: <b>${Math.round(tot.p)} g</b> de proteína · <b>${fmtInt(Math.round(tot.k))}</b> kcal`;
+}
+async function salvarPlanoDieta(){
+  lerEditorDieta();
+  const usados = new Set();
+  const lista = DT_ED.map(r=>({ id: r.id && !usados.has(r.id) ? r.id : 'r'+Math.random().toString(36).slice(2,8), hora: (r.hora||'').slice(0,5), nome: String(r.nome||'').trim().slice(0,60), itens: (r.itens||[]).map(x=>String(x).slice(0,120)).slice(0,20) }))
+    .map(r=>{ usados.add(r.id); return r; }).filter(r=>r.nome || r.itens.length);
+  if(lista.some(r=>!/^\d{2}:\d{2}$/.test(r.hora))){ toast('Coloque o horário de todas as refeições.', true); return; }
+  if(lista.some(r=>!r.nome)){ toast('Dê um nome para cada refeição.', true); return; }
+  lista.sort((a,b)=>minHora(a.hora)-minHora(b.hora));
+  const plano = { refeicoes: lista, inicio: (DIETA.plano && DIETA.plano.inicio) || chaveDia(Date.now()), atualizado: new Date().toISOString() };
+  try{ await D.salvarPlanoDieta(UID, lista.length ? plano : null); DIETA.plano = lista.length ? plano : null; DT_ED = null; guardarCache(); closeSheet(); toast(lista.length ? 'Plano salvo.' : 'Plano removido.'); render(); }
+  catch(e){ toast('Não consegui salvar agora. Confira a internet.', true); }
+}
+
 /* ----- Sono ----- */
 function metaSono(){ return SONO.meta || 480; }
 function noiteDe(dk){ return SONO.noites[dk] || null; }
@@ -1427,6 +1577,7 @@ async function salvarAcordarSono(){
 /* ----- Início modular: ações rápidas, módulos escolhidos, compactos, pela hora e sininho ----- */
 const MODULOS = [
   { id:'semana',  ico:'📅', nome:'Esta semana', desc:'Os 7 dias com o treino de cada um' },
+  { id:'dieta',   ico:'🍽️', nome:'Dieta', desc:'Refeições do dia, proteína e calorias', modo:true },
   { id:'agua',    ico:'💧', nome:'Água', desc:'Copos do dia e meta', modo:true },
   { id:'sono',    ico:'🌙', nome:'Sono', desc:'Última noite, Vou dormir e Acordei', modo:true },
   { id:'missoes', ico:'🎯', nome:'Missões da semana', desc:'Três metas que mudam toda segunda', modo:true },
@@ -1511,6 +1662,7 @@ function ordemDoDia(){
   const sobe = [];
   const usaSono = Object.keys(SONO.noites).length > 0;
   if(noiteAberta() || (h >= 20 || h < 4) || (h >= 4 && h < 11 && usaSono && !noiteDe(hoje))) sobe.push('sono');
+  if(refeicoes().length){ const pr = proximaRefeicao(hoje), mn = new Date().getHours()*60 + new Date().getMinutes(); if(pr && minHora(pr.hora) <= mn + 30) sobe.push('dieta'); }
   if(S.sessions.some(x=>chaveDia(x.start)===hoje) && aguaHoje() < metaAguaDe(hoje)) sobe.push('agua');
   const vivos = (S.grupoM||[]).some(m=>m.uid!==UID && vivoTag(m.uid));
   if(vivos) sobe.unshift('grupo');
@@ -1518,7 +1670,7 @@ function ordemDoDia(){
   return topo.concat(ordem.filter(i=>!topo.includes(i)));
 }
 function modulosHoje(semana){
-  const html = { semana: ()=>semana, agua: modAgua, sono: modSono, missoes: modMissoes, grupo: modGrupo,
+  const html = { semana: ()=>semana, dieta: modDieta, agua: modAgua, sono: modSono, missoes: modMissoes, grupo: modGrupo,
     nivel: ()=>`<div class="section">${nivelStrip()}</div>` };
   return ordemDoDia().map(id=>html[id]()).join('') + `<button class="mod-pers" data-a="inicio">✎ Personalizar o início</button>`;
 }
@@ -1628,6 +1780,7 @@ async function notifSheet(){
     ${ck('nt-fotos', NOTIF.fotos!==false, 'Fotos do mês: lembrete no dia 1')}
     ${ck('nt-treino', NOTIF.treino!==false, 'Treino esquecido aberto (depois de 40 min parado)')}
     ${ck('nt-descanso', NOTIF.descanso!==false, 'Fim do descanso entre as séries (vibra mesmo no silencioso)')}
+    ${refeicoes().length ? ck('nt-dieta', NOTIF.dieta!==false, 'Hora de cada refeição da dieta') : ''}
     ${ck('nt-lem', !!LEM_HORA && NOTIF.lembrete!==false, 'Lembrete nos dias de treino')}
     <label class="lbl-in nt-hora"><span>Horário do lembrete</span><input class="inp" id="nt-hora" type="time" value="${esc(LEM_HORA || LS.get('mt.lembrete', {h:'18:00'}).h || '18:00')}"></label>
     <p class="note">O lembrete chega só nos dias que têm treino na ficha, e não chega se você já treinou. Vale para todos os seus aparelhos.</p>
@@ -1667,7 +1820,7 @@ async function salvarNotif(){
   const v = id => { const el = $('#'+id); return el ? el.checked : true; };
   const hora = ($('#nt-hora') && $('#nt-hora').value) || '';
   const lem = v('nt-lem');
-  const notif = { grupo: v('nt-grupo'), reacoes: v('nt-reacoes'), lembrete: lem, resumo: v('nt-resumo'), avisos: v('nt-avisos'), sono: v('nt-sono'), fotos: v('nt-fotos'), treino: v('nt-treino'), descanso: v('nt-descanso') };
+  const notif = { grupo: v('nt-grupo'), reacoes: v('nt-reacoes'), lembrete: lem, resumo: v('nt-resumo'), avisos: v('nt-avisos'), sono: v('nt-sono'), fotos: v('nt-fotos'), treino: v('nt-treino'), descanso: v('nt-descanso'), dieta: $('#nt-dieta') ? v('nt-dieta') : NOTIF.dieta!==false };
   try{
     await D.salvarPrefsNotif(UID, notif, lem ? hora : null);
     NOTIF = notif; LEM_HORA = lem ? hora : '';
@@ -2607,6 +2760,7 @@ function evoResumo(){
     tile('go', '🗓️', 'Treinos no mês', String(nMes), `${seta(nMes-nAnt)} mês passado até o dia ${d0.getDate()}: ${nAnt}`, ' data-v="historico"'),
     tile('sono', '🌙', 'Sono', st7.n ? durTxt(st7.media) : '—', st7.n ? `média de ${st7.n} ${st7.n===1?'noite':'noites'} · meta ${durTxt(metaSono())}` : 'Registre suas noites'),
     tile('agua', '💧', 'Água', agMed ? litros(agMed)+'<small> L</small>' : '—', agMed ? `média por dia · meta ${litros(agMeta)} L` : 'Registre os copos do dia'),
+    refeicoes().length ? (()=>{ const ad = adesaoDieta(7); return tile('dieta', '🍽️', 'Dieta', ad ? ad.pct+'<small> %</small>' : '—', ad ? `das refeições feitas em 7 dias (${ad.feitas} de ${ad.total})` : 'Marque as refeições do dia'); })() : '',
   ].filter(Boolean).join('');
 
   // previsão
@@ -3949,6 +4103,20 @@ document.addEventListener('click', async e=>{
     case 'trocar-treino': trocarTreinoSheet(); break;
     case 'missoes': closeSheet(true); missoesSheet(); break;
     case 'agua': aguaSheet(); break;
+    case 'dieta': dietaSheet(); break;
+    case 'dieta-dia': dietaSheet(t.dataset.dk); break;
+    case 'dieta-voltar': dietaSheet(S.dietaDk); break;
+    case 'dieta-editar': DT_ED = null; dietaEditar(); break;
+    case 'ref': refSheet(t.dataset.id, t.dataset.dk); break;
+    case 'ref-ok': { const dk = t.dataset.dk, aberto = !$('#sheet').hidden && !$('#dt-sheet'); marcarRefeicao(t.dataset.id, 'ok', '', dk); if(aberto) dietaSheet(dk); else if(!$('#dt-sheet')) toast('✅ '+((refeicoes().find(r=>r.id===t.dataset.id)||{}).nome||'Refeição')+' marcada.'); break; }
+    case 'ref-pulei': marcarRefeicao(t.dataset.id, 'pulei', '', t.dataset.dk); dietaSheet(t.dataset.dk); break;
+    case 'ref-desf': { const aberto = !$('#sheet').hidden && !$('#dt-sheet'); marcarRefeicao(t.dataset.id, null, '', t.dataset.dk); if(aberto) dietaSheet(t.dataset.dk); break; }
+    case 'ref-outro-abrir': { const b = $('#ref-outro'); if(b){ b.hidden = false; const i = $('#ref-obs'); if(i) i.focus(); } break; }
+    case 'ref-outro': { const o = (($('#ref-obs')||{}).value||'').trim(); if(!o){ toast('Escreva o que você comeu.', true); break; } marcarRefeicao(t.dataset.id, 'outro', o, t.dataset.dk); dietaSheet(t.dataset.dk); break; }
+    case 'de-add': lerEditorDieta(); DT_ED.push({ hora:'', nome:'', itens:[] }); dietaEditar(); setTimeout(()=>{ const n = $('#de-h-'+(DT_ED.length-1)); if(n) n.focus(); }, 60); break;
+    case 'de-rem': lerEditorDieta(); DT_ED.splice(+t.dataset.i, 1); dietaEditar(); break;
+    case 'de-salvar': salvarPlanoDieta(); break;
+    case 'de-cancelar': DT_ED = null; closeSheet(); break;
     case 'sono': S.sonoAba = S.sonoAba || 'semana'; sonoSheet(); break;
     case 'sono-aba': S.sonoAba = t.dataset.t; sonoSheet(); break;
     case 'sono-reg': sonoRegSheet(t.dataset.d); break;
@@ -4151,6 +4319,7 @@ document.addEventListener('click', async e=>{
 document.addEventListener('input', e=>{
   const el = e.target;
   if(el.id==='bib-q'){ filtrarBiblioteca(); return; }
+  if(el.dataset && el.dataset.de){ atualizarTotEditor(+el.dataset.de); return; }
   if(el.id==='cd-min'){ estimarCardio(); return; }
   if(el.id==='sn-dormiu' || el.id==='sn-acordou' || el.id==='sn-dia' || (el.dataset && el.dataset.pz)){ atualizarTotalSono(); return; }
   if(el.dataset && el.dataset.he && S.editS){ editarCampoTreino(el); return; }
@@ -4241,6 +4410,7 @@ function aplicarDados(d, doAparelho, silencioso, doCache, semRedesenhar){
     NOME = d.nome || NOME; AVATAR = d.avatar; INSTA = d.instagram; AVATAR_IMG = null; METAS = d.metas || METAS; NOTIF = d.notif || NOTIF; LEM_HORA = d.lembreteHora || ''; if(d.saude!=null) SAUDE_ON = !!d.saude;
     MISSOES = Array.isArray(d.missoes) ? d.missoes : [];
     AGUA = { dias: Object.assign({}, d.agua || {}, LS.get('mt.agua.pend.'+UID, {})), manual: d.aguaMeta || null };
+    DIETA = { plano: d.dieta || null, dias: Object.assign({}, d.dietaDias || {}, LS.get('mt.dieta.pend.'+UID, {})) };
     TEMA = d.tema || LS.get('mt.tema.'+UID, 'neon') || 'neon';
     INICIO = normalizarInicio(d.inicio || LS.get('mt.inicio.'+UID, null));
     if(!doAparelho && !doCache) mesclarAberta(d.sonoAberta);
@@ -4266,7 +4436,7 @@ function aplicarDados(d, doAparelho, silencioso, doCache, semRedesenhar){
     setTimeout(avisoTreinoEsquecido, 700);
     if(doCache){ aplicarTemaAtual(); abrirPeloLink(); return; }
     if(doAparelho){ if(!silencioso) toast('Sem internet: usando os dados guardados no aparelho. O treino é salvo quando a conexão voltar.'); }
-    else { S.sync = 'ok'; enviarPendentes(); sincronizarAparelho(); salvarAguaDepois(); enviarSonoPendente().catch(()=>{}); if(LS.get('mt.missoes.pend.'+UID, false)) D.salvarMissoes(UID, MISSOES).then(()=>LS.set('mt.missoes.pend.'+UID, false)).catch(()=>{}); }
+    else { S.sync = 'ok'; enviarPendentes(); sincronizarAparelho(); salvarAguaDepois(); salvarDietaDepois(); enviarSonoPendente().catch(()=>{}); if(LS.get('mt.missoes.pend.'+UID, false)) D.salvarMissoes(UID, MISSOES).then(()=>LS.set('mt.missoes.pend.'+UID, false)).catch(()=>{}); }
     aplicarTemaAtual();
     verificarMissoes(false);
     carregarGrupo();
@@ -4338,6 +4508,7 @@ function avisoTreinoEsquecido(){
 function atalho(acao){
   if(!FICHA) return;
   if(acao==='treino'){ if(S.draft) go('sessao'); else startWorkout(nextLetter()); }
+  else if(acao==='dieta'){ go('hoje'); dietaSheet(); }
   else if(acao==='agua'){ go('hoje'); addAgua(250); toast('+250 ml de água · '+litros(aguaHoje())+' L hoje'); }
   else if(acao==='sono'){ go('hoje'); const a = noiteAberta(); if(a) acordei(); else if(ehNoite()) vouDormir(); else sonoRegSheet(); }
   else if(acao==='peso'){ go('hoje'); pesoRapidoSheet(); }
@@ -4350,7 +4521,7 @@ function guardarCache(){
   const c = LS.get(kDados(), null); if(!c) return;
   const pend = new Set(S.pending.map(p=>p.id));
   Object.assign(c, { treinos:S.sessions.filter(x=>!pend.has(x.id)), peso:S.body, avaliacoes:S.measures, fotos:S.photos, fichas:FICHAS, nome:NOME, avatar:AVATAR, instagram:INSTA,
-    missoes:MISSOES, tema:TEMA, agua:AGUA.dias, aguaMeta:AGUA.manual, sono:SONO.noites, sonoMeta:SONO.meta, sonoAcordar:SONO.acordar, cochilos:COCHILOS, inicio:INICIO,
+    missoes:MISSOES, tema:TEMA, agua:AGUA.dias, aguaMeta:AGUA.manual, dieta:DIETA.plano, dietaDias:DIETA.dias, sono:SONO.noites, sonoMeta:SONO.meta, sonoAcordar:SONO.acordar, cochilos:COCHILOS, inicio:INICIO,
     videos:Object.entries(VIDEOS).map(([chave,v])=>({chave, nome:v.nome, video:v.video})) });
   LS.set(kDados(), c);
 }

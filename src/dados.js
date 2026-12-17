@@ -36,8 +36,8 @@ function linhaParaFicha(r){
 // ---------- Carga inicial ----------
 export async function carregarTudo(uid){
   const desde = new Date(Date.now() - 70*864e5).toISOString().slice(0,10);
-  const [perfil, fichas, treinos, peso, aval, fotos, rascunho, videos, editor, admin, avisos, catalogo, agua, sono, cochilos] = await Promise.all([
-    sb.from('profiles').select('nome,avatar_path,instagram,meta_peso,meta_gordura,meta_data,notif,lembrete_hora,missoes,tema,agua_meta,sono_meta,sono_acordar,inicio,sono_aberta,saude_chave_hash').eq('id', uid).maybeSingle().then(ok),
+  const [perfil, fichas, treinos, peso, aval, fotos, rascunho, videos, editor, admin, avisos, catalogo, agua, sono, cochilos, dietaDias] = await Promise.all([
+    sb.from('profiles').select('nome,avatar_path,instagram,meta_peso,meta_gordura,meta_data,notif,lembrete_hora,missoes,tema,agua_meta,sono_meta,sono_acordar,inicio,sono_aberta,saude_chave_hash,dieta').eq('id', uid).maybeSingle().then(ok),
     sb.from('plans').select('*').order('created_at', { ascending: true }).then(ok),
     sb.from('sessions').select('*').order('started_at', { ascending: false }).limit(1000).then(ok),
     sb.from('body_weights').select('d,kg').order('d', { ascending: true }).then(ok),
@@ -51,13 +51,16 @@ export async function carregarTudo(uid){
     sb.from('exercise_catalog').select('modulo,titulo,youtube').order('modulo').order('id').range(0, 2999).then(ok).catch(() => []),
     sb.from('agua').select('dia,ml').eq('user_id', uid).gte('dia', desde).then(ok).catch(() => []),
     sb.from('sono').select('dia,dormiu,acordou,qualidade,obs,pausas').eq('user_id', uid).gte('dia', new Date(Date.now() - 400*864e5).toISOString().slice(0,10)).then(ok).catch(() => []),
-    sb.from('sono_cochilos').select('id,dia,ini,fim').eq('user_id', uid).gte('dia', new Date(Date.now() - 120*864e5).toISOString().slice(0,10)).order('ini').then(ok).catch(() => [])
+    sb.from('sono_cochilos').select('id,dia,ini,fim').eq('user_id', uid).gte('dia', new Date(Date.now() - 120*864e5).toISOString().slice(0,10)).order('ini').then(ok).catch(() => []),
+    sb.from('dieta_dias').select('dia,marcas').eq('user_id', uid).gte('dia', new Date(Date.now() - 120*864e5).toISOString().slice(0,10)).then(ok).catch(() => [])
   ]);
   return {
     nome: perfil && perfil.nome || '',
     avatar: perfil && perfil.avatar_path || '',
     instagram: perfil && perfil.instagram || '',
     saude: !!(perfil && perfil.saude_chave_hash),
+    dieta: perfil && perfil.dieta || null,
+    dietaDias: Object.fromEntries((dietaDias || []).map(r => [r.dia, r.marcas || {}])),
     notif: Object.assign({ grupo: true, reacoes: true, lembrete: true, resumo: true, avisos: true, sono: true, fotos: true, treino: true }, perfil && perfil.notif || {}),
     missoes: perfil && Array.isArray(perfil.missoes) ? perfil.missoes : [],
     tema: perfil && perfil.tema || '',
@@ -243,6 +246,12 @@ export async function salvarAparelho(uid, sub){
   ok(await sb.from('push_subs').upsert({ endpoint: sub.endpoint, user_id: uid, p256dh: sub.keys.p256dh, auth: sub.keys.auth, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' }));
 }
 export async function apagarAparelho(endpoint){ if(endpoint) ok(await sb.from('push_subs').delete().eq('endpoint', endpoint)); }
+// Dieta: plano no perfil e o que foi feito em cada dia
+export async function salvarPlanoDieta(uid, plano){ ok(await sb.from('profiles').update({ dieta: plano }).eq('id', uid)); }
+export async function salvarDietaDias(uid, dias){
+  const linhas = Object.entries(dias).map(([dia, marcas]) => ({ user_id: uid, dia, marcas: marcas || {}, updated_at: new Date().toISOString() }));
+  if(linhas.length) ok(await sb.from('dieta_dias').upsert(linhas, { onConflict: 'user_id,dia' }));
+}
 // Apple Watch: chave do Atalho do iPhone e batimentos gravados no treino
 export const URL_SAUDE = (URL_SB || '') + '/functions/v1/saude';
 export async function gerarChaveSaude(){ const { data, error } = await sb.rpc('saude_gerar_chave'); if(error) throw error; return data; }

@@ -2,7 +2,7 @@
 // Chamada pelo próprio banco (gatilhos e pg_cron) com a chave interna no cabeçalho x-chave.
 //   {tipo:'treino', id}   -> avisa o grupo que alguém terminou o treino
 //   {tipo:'reacao', id}   -> avisa quem recebeu a reação
-//   {tipo:'lembretes'}    -> lembrete nos dias de treino, na hora escolhida
+//   {tipo:'lembretes'}    -> lembrete nos dias de treino, na hora escolhida (e avisos de sono, fotos, treino aberto e refeições)
 //   {tipo:'resumo'}       -> domingo à noite: resumo da semana de cada pessoa
 //   {tipo:'aviso', id}    -> aviso publicado pelo admin vira notificação para todos
 //   {tipo:'teste'}        -> chamado pelo app (com login): aviso de teste para a própria pessoa
@@ -77,7 +77,7 @@ async function enviar(usuarios: string[], msg: Msg) {
   return ok;
 }
 
-async function querem(usuarios: string[], chave: "grupo" | "reacoes" | "lembrete" | "resumo" | "avisos" | "sono" | "fotos" | "treino" | "descanso") {
+async function querem(usuarios: string[], chave: "grupo" | "reacoes" | "lembrete" | "resumo" | "avisos" | "sono" | "fotos" | "treino" | "descanso" | "dieta") {
   if (!usuarios.length) return [];
   const { data } = await sb.from("profiles").select("id,notif").in("id", usuarios);
   const fora = new Set((data || []).filter((p) => p.notif && p.notif[chave] === false).map((p) => p.id));
@@ -270,6 +270,41 @@ async function treinoAberto() {
   return enviados;
 }
 
+// Dieta: aviso na hora de cada refeição que ainda não foi marcada (uma vez por refeição por dia)
+type Refeicao = { id: string; hora: string; nome: string; itens?: string[] };
+async function dietaAvisos() {
+  const agora = agoraLocal();
+  const { data: subs } = await sb.from("push_subs").select("user_id");
+  const ids = await querem([...new Set((subs || []).map((x) => x.user_id))], "dieta");
+  if (!ids.length) return 0;
+  const { data: perfis } = await sb.from("profiles").select("id,dieta,dieta_avisos").in("id", ids).not("dieta", "is", null);
+  let n = 0;
+  for (const p of perfis || []) {
+    const R = ((p.dieta && p.dieta.refeicoes) || []) as Refeicao[];
+    const av = p.dieta_avisos && p.dieta_avisos.dia === agora.data ? p.dieta_avisos : { dia: agora.data, ids: [] as string[] };
+    const devidas = R.filter((r) => {
+      const [h, m] = String(r.hora || "").split(":").map(Number);
+      const alvo = h * 60 + m;
+      return Number.isFinite(alvo) && agora.min >= alvo && agora.min < alvo + 15 && !av.ids.includes(r.id);
+    });
+    if (!devidas.length) continue;
+    av.ids = av.ids.concat(devidas.map((r) => r.id));
+    await sb.from("profiles").update({ dieta_avisos: av }).eq("id", p.id);
+    const { data: dd } = await sb.from("dieta_dias").select("marcas").eq("user_id", p.id).eq("dia", agora.data).maybeSingle();
+    const marcas = (dd && dd.marcas) || {};
+    for (const r of devidas) {
+      if (marcas[r.id]) continue;
+      n += await enviar([p.id], {
+        title: `🍽️ ${r.nome} · ${r.hora}`,
+        body: ((r.itens || []).slice(0, 4).join(" · ") || "Hora da refeição").slice(0, 150) + ". Toque para marcar.",
+        url: "/?acao=dieta",
+        tag: "dieta-" + r.id,
+      });
+    }
+  }
+  return n;
+}
+
 // Início da semana (segunda 00:00 em Brasília) em ISO UTC
 function inicioSemanaISO() {
   const a = agoraLocal();
@@ -410,7 +445,7 @@ Deno.serve(async (req) => {
     if (corpo.tipo === "treino" && corpo.id) n = await treinoTerminado(corpo.id);
     else if (corpo.tipo === "reacao" && corpo.id) n = await reacao(corpo.id);
     else if (corpo.tipo === "aviso" && corpo.id) n = await aviso(corpo.id);
-    else if (corpo.tipo === "lembretes") n = (await lembretes()) + (await sonoAvisos()) + (await fotosMes()) + (await treinoAberto());
+    else if (corpo.tipo === "lembretes") n = (await lembretes()) + (await sonoAvisos()) + (await fotosMes()) + (await treinoAberto()) + (await dietaAvisos());
     else if (corpo.tipo === "resumo" && corpo.previa) { const pv: Msg[] = []; await resumo(pv); return Response.json({ ok: true, previa: pv }); }
     else if (corpo.tipo === "resumo") n = await resumo();
     else return new Response("tipo", { status: 400 });

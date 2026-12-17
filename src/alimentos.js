@@ -2,7 +2,7 @@
 // e leitura de itens escritos em português: "150 a 200 g de arroz", "2 ovos", "1 banana".
 // un = gramas de 1 unidade (1 ovo, 1 pão, 1 banana, 1 dose de whey...).
 const T = [
-  { n: 'água', re: /^\s*agua\b/, un: 200, kcal: 0, p: 0, c: 0, g: 0 },
+  { n: 'água', re: /(^|\s)agua\b/, un: 200, kcal: 0, p: 0, c: 0, g: 0 },
   { n: 'pasta de amendoim', re: /pasta de amendoim|manteiga de amendoim/, un: 15, kcal: 588, p: 24, c: 20, g: 50 },
   { n: 'pão francês', re: /pao frances|paozinho|pao de sal/, un: 50, kcal: 300, p: 8, c: 58.6, g: 3.1 },
   { n: 'pão de forma', re: /pao (de forma|integral)/, un: 25, kcal: 253, p: 9.4, c: 49.9, g: 3.7 },
